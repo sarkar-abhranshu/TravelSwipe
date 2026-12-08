@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { authService, configureGoogleSignin } from "@/services/authService";
+import { appendPreferredTags } from "@/services/preferenceService";
 import { supabase } from "@/utils/supabase";
 import { Profile, Preferences } from "@/types/database";
 
@@ -13,6 +14,7 @@ interface AuthContextType {
   signup: (email: string, password: string, username?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  addPreferredTags: (tags: string[]) => Promise<string[] | undefined>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -21,6 +23,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<any | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const tagWriteQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const userId: string | undefined = user?.id;
 
   // Fetches the profile row and its associated preferences row, then merges
   // them so callers can access profile.preferences in one place.
@@ -160,6 +164,32 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
+  const addPreferredTags = useCallback(async (tags: string[]) => {
+    if (tags.length === 0) {
+      await tagWriteQueue.current;
+      return;
+    }
+    if (!userId) throw new Error("Sign in to save liked tags.");
+
+    const write = tagWriteQueue.current.then(async () => {
+      const preferredTags = await appendPreferredTags(userId, tags);
+      setProfile((current) => {
+        if (!current || current.user_id !== userId || !current.preferences) {
+          return current;
+        }
+        return {
+          ...current,
+          preferences: { ...current.preferences, preferred_tags: preferredTags },
+        };
+      });
+      return preferredTags;
+    });
+
+    // A failed write can be retried without blocking the next swipe.
+    tagWriteQueue.current = write.catch(() => {});
+    return write;
+  }, [userId]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -172,6 +202,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         logout,
         loginWithGoogle,
         refreshProfile,
+        addPreferredTags,
       }}
     >
       {children}

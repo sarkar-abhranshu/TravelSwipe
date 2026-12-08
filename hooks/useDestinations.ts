@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { DestinationCard, Preferences } from "@/types/database";
 import { DestinationServices } from "@/services/destinationService";
 import { scoreDestination } from "@/utils/tagScoring";
@@ -53,6 +53,11 @@ export function useDestinations({
   const offsetRef = useRef(0);
   // Guard against concurrent fetches
   const isFetchingRef = useRef(false);
+  const preferencesRef = useRef(preferences);
+
+  useLayoutEffect(() => {
+    preferencesRef.current = preferences;
+  }, [preferences]);
 
   // ── Initial fetch ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -71,7 +76,7 @@ export function useDestinations({
         );
         if (cancelled) return;
 
-        const sorted = scoreAndSort(data, preferences);
+        const sorted = scoreAndSort(data, preferencesRef.current);
         setCards(sorted);
         offsetRef.current = data.length;
         setHasMore(more);
@@ -89,10 +94,6 @@ export function useDestinations({
     return () => {
       cancelled = true;
     };
-    // Only re-run on mount. Preferences changing after mount doesn't re-fetch —
-    // it would reset the deck. The scoring on the already-loaded cards won't
-    // change retroactively, which is fine: scoring applies to each incoming batch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ── Lookahead trigger ──────────────────────────────────────────────────────
@@ -109,7 +110,8 @@ export function useDestinations({
         offsetRef.current,
       );
 
-      const sorted = scoreAndSort(data, preferences);
+      // Preferences may have changed during the fetch after a right swipe.
+      const sorted = scoreAndSort(data, preferencesRef.current);
       setCards((prev) => [...prev, ...sorted]);
       offsetRef.current += data.length;
       setHasMore(more);
@@ -119,7 +121,7 @@ export function useDestinations({
       setLoadingMore(false);
       isFetchingRef.current = false;
     }
-  }, [hasMore, preferences]);
+  }, [hasMore]);
 
   useEffect(() => {
     if (loadingInitial) return;

@@ -19,7 +19,10 @@ export const DestinationServices = {
       .order("id");
     if (error) throw error;
     return {
-      data: data ?? [],
+      data: (data ?? []).map((card) => ({
+        ...card,
+        tags: card.tags?.filter((tag: string | null) => tag !== null) ?? [],
+      })),
       hasMore: (data?.length ?? 0) === limit,
       error,
     };
