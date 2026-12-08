@@ -20,62 +20,47 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<any | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Fetches the profile row and its associated preferences row, then merges
+  // them so callers can access profile.preferences in one place.
   const fetchProfile = async (userId: string) => {
     try {
-      const { data: profileData, error: profileError } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("user_id", userId)
-        .maybeSingle();
+      const [{ data: profileData, error: profileError }, { data: prefsData }] =
+        await Promise.all([
+          supabase
+            .from("profiles")
+            .select("*")
+            .eq("user_id", userId)
+            .maybeSingle(),
+          supabase
+            .from("preferences")
+            .select("*")
+            .eq("user_id", userId)
+            .maybeSingle(),
+        ]);
 
-      if (profileError) {
-        if (profileError.code !== "PGRST116") {
-          throw profileError;
-        }
+      if (profileError && profileError.code !== "PGRST116") {
+        throw profileError;
       }
-      setProfile(profileData);
+
+      if (!profileData) {
+        setProfile(null);
+        return;
+      }
+
+      setProfile({
+        ...profileData,
+        preferences: (prefsData as Preferences | null) ?? null,
+      });
     } catch (error) {
       console.error("Error fetching profile:", error);
       setProfile(null);
     }
   };
 
-  const fetchPreferences = async (userId: string) => {
-    try {
-      const { data: preferencesData, error: preferencesError } = await supabase
-        .from("preferences")
-        .select("*")
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      if (preferencesError) {
-        if (preferencesError.code !== "PGRST116") {
-          throw preferencesError;
-        }
-      }
-      setPreferences(preferencesData);
-    } catch (error) {
-      console.error("Error fetching preferences:", error);
-      setPreferences(null);
-    }
-  };
-
-  const refreshProfile = async () => {
-    if (!user) {
-      console.warn("Cannot refresh profile: no user logged in");
-      return;
-    }
-    console.log("🔄 Refreshing profile and preferences...");
-    await fetchProfile(user.id);
-    await fetchPreferences(user.id);
-    console.log("✅ Profile and preferences refreshed");
-  };
-
   useEffect(() => {
-    configureGoogleSignin(); // Async but we don't await - it will configure in background
+    configureGoogleSignin();
     checkAuth();
 
     const {
@@ -84,11 +69,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       if (session?.user) {
         setUser(session.user);
         await fetchProfile(session.user.id);
-        await fetchPreferences(session.user.id);
       } else {
         setUser(null);
         setProfile(null);
-        setPreferences(null);
       }
       setIsLoading(false);
     });
@@ -107,7 +90,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
       if (session?.user) {
         await fetchProfile(session.user.id);
-        await fetchPreferences(session.user.id);
       }
     } catch (error) {
       throw new Error("Auth check failed" + error);
@@ -123,12 +105,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       setUser(user);
       if (user) {
         await fetchProfile(user.id);
-        await fetchPreferences(user.id);
       }
       console.log("User logged in", user);
     } catch (error) {
-      console.error("Login failed:", error);
-      throw error;
+      throw new Error("Login failed" + error);
     }
   };
 
@@ -138,7 +118,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       setUser(data.user);
       if (data.user) {
         await fetchProfile(data.user.id);
-        await fetchPreferences(data.user.id);
       }
     } catch (error) {
       throw error;
@@ -152,7 +131,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       setUser(data.user);
       if (data.user) {
         await fetchProfile(data.user.id);
-        await fetchPreferences(data.user.id);
       }
       console.log("User signed up with session:", data.user?.email);
     } else {
@@ -165,9 +143,20 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       await authService.logout();
       setUser(null);
       setProfile(null);
-      setPreferences(null);
     } catch (error) {
       throw new Error("Logout failed" + error);
+    }
+  };
+
+  const refreshProfile = async () => {
+    const currentUserId = user?.id;
+    if (currentUserId) {
+      await fetchProfile(currentUserId);
+    } else {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user?.id) {
+        await fetchProfile(session.user.id);
+      }
     }
   };
 
@@ -176,7 +165,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       value={{
         user,
         profile,
-        preferences,
+        preferences: profile?.preferences ?? null,
         isLoading,
         login,
         signup,

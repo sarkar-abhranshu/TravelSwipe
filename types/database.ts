@@ -5,6 +5,8 @@ export interface Profile {
   created_at?: string;
   onboarding_completed?: boolean;
   preferences_completed?: boolean;
+  // Joined from the preferences table when fetched via fetchProfile
+  preferences?: Preferences | null;
 }
 
 export interface Preferences {
@@ -15,7 +17,7 @@ export interface Preferences {
     longitude: number;
   };
   fardest: boolean;
-  trip_duration: 'short' | 'long';
+  trip_duration: "short" | "long";
   preferred_tags: string[];
 }
 

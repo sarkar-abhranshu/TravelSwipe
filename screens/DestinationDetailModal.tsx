@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -10,37 +10,23 @@ import {
   Dimensions,
   StatusBar,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { BlurView } from "expo-blur";
+import { DestinationDetail } from "@/types/database";
+import { DestinationServices } from "@/services/destinationService";
 
 const { width, height } = Dimensions.get("window");
 const IMAGE_HEIGHT = height * 0.52;
 
-export interface Destination {
-  id: string;
-  name: string;
-  imageUrl: string; // remote URL or require() result
-  distanceKm: number;
-  tripDurationDays: { min: number; max: number };
-  shortDescription: string;
-  longDescription: string;
-  tags?: string[];
-}
-
 interface Props {
-  destination: Destination | null;
+  destinationId: string | null;
   visible: boolean;
   onClose: () => void;
 }
 
-const MetaPill = ({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) => (
+const MetaPill = ({ label, value }: { label: string; value: string }) => (
   <View style={styles.pillWrapper}>
     <BlurView intensity={60} tint="light" style={styles.pill}>
       <Text style={styles.pillLabel}>{label}</Text>
@@ -49,17 +35,141 @@ const MetaPill = ({
   </View>
 );
 
-const DestinationDetailModal = ({ destination, visible, onClose }: Props) => {
-  if (!destination) return null;
+const DestinationDetailModal = ({ destinationId, visible, onClose }: Props) => {
+  const [destination, setDestination] = useState<DestinationDetail | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const { name, imageUrl, distanceKm, tripDurationDays, shortDescription, longDescription, tags } =
-    destination;
+  useEffect(() => {
+    if (!destinationId || !visible) return;
 
-  const distanceLabel =
-    distanceKm >= 1000
-      ? `${(distanceKm / 1000).toFixed(1)} k km`
-      : `${distanceKm} km`;
-  const durationLabel = `${tripDurationDays.min}–${tripDurationDays.max} days`;
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const detail = await DestinationServices.fetchDetail(destinationId!);
+        if (!cancelled) setDestination(detail);
+      } catch (err: any) {
+        if (!cancelled) setError(err.message ?? "Failed to load destination");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [destinationId, visible]);
+
+  // Clear stale data when modal closes so the next open starts fresh visually
+  useEffect(() => {
+    if (!visible) {
+      setDestination(null);
+      setError(null);
+    }
+  }, [visible]);
+
+  const renderContent = () => {
+    if (loading) {
+      return (
+        <View style={styles.centeredState}>
+          <ActivityIndicator size="large" color="#1877F2" />
+          <Text style={styles.loadingText}>Loading destination…</Text>
+        </View>
+      );
+    }
+
+    if (error) {
+      return (
+        <View style={styles.centeredState}>
+          <Text style={styles.errorEmoji}>⚠️</Text>
+          <Text style={styles.errorTitle}>Couldn't load this destination</Text>
+          <Text style={styles.errorBody}>{error}</Text>
+        </View>
+      );
+    }
+
+    if (!destination) return null;
+
+    const {
+      name,
+      image_url,
+      trip_duration_min,
+      trip_duration_max,
+      short_description,
+      full_description,
+      tags,
+      region,
+      country,
+    } = destination;
+
+    const durationLabel = `${trip_duration_min}–${trip_duration_max} days`;
+    const locationLabel = region ? `${region}, ${country}` : country;
+
+    return (
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        bounces
+      >
+        {/* ── Hero image ── */}
+        <View style={styles.heroContainer}>
+          <Image
+            source={
+              image_url
+                ? { uri: image_url }
+                : require("../assets/mountain.jpg")
+            }
+            style={styles.heroImage}
+            resizeMode="cover"
+          />
+
+          <LinearGradient
+            colors={["transparent", "rgba(255,255,255,0.72)", "#ffffff"]}
+            locations={[0.45, 0.78, 1]}
+            style={styles.heroGradient}
+          />
+
+          <TouchableOpacity
+            style={styles.closeBtn}
+            onPress={onClose}
+            activeOpacity={0.8}
+          >
+            <BlurView intensity={55} tint="dark" style={styles.closeBtnBlur}>
+              <Text style={styles.closeBtnText}>✕</Text>
+            </BlurView>
+          </TouchableOpacity>
+        </View>
+
+        {/* ── Content ── */}
+        <View style={styles.contentCard}>
+          <Text style={styles.destinationName}>{name}</Text>
+
+          <View style={styles.metaRow}>
+            <MetaPill label="Location" value={locationLabel} />
+            <MetaPill label="Ideal trip" value={durationLabel} />
+          </View>
+
+          {tags && tags.length > 0 && (
+            <View style={styles.tagRow}>
+              {tags.map((tag) => (
+                <View key={tag} style={styles.tag}>
+                  <Text style={styles.tagText}>{tag}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          <Text style={styles.shortDesc}>{short_description}</Text>
+          <Text style={styles.longDesc}>{full_description}</Text>
+        </View>
+      </ScrollView>
+    );
+  };
 
   return (
     <Modal
@@ -69,63 +179,25 @@ const DestinationDetailModal = ({ destination, visible, onClose }: Props) => {
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <StatusBar
+        barStyle="light-content"
+        translucent
+        backgroundColor="transparent"
+      />
       <View style={styles.root}>
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          bounces
-        >
-          {/* ── Hero image ── */}
-          <View style={styles.heroContainer}>
-            <Image
-              source={typeof imageUrl === "string" ? { uri: imageUrl } : imageUrl}
-              style={styles.heroImage}
-              resizeMode="cover"
-            />
-
-            {/* Bottom fade-to-white gradient */}
-            <LinearGradient
-              colors={["transparent", "rgba(255,255,255,0.72)", "#ffffff"]}
-              locations={[0.45, 0.78, 1]}
-              style={styles.heroGradient}
-            />
-
-            {/* Close button — floating top-left */}
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose} activeOpacity={0.8}>
-              <BlurView intensity={55} tint="dark" style={styles.closeBtnBlur}>
-                <Text style={styles.closeBtnText}>✕</Text>
-              </BlurView>
-            </TouchableOpacity>
-          </View>
-
-          {/* ── Content card ── */}
-          <View style={styles.contentCard}>
-            <Text style={styles.destinationName}>{name}</Text>
-
-            {/* Frosted-glass meta pills */}
-            <View style={styles.metaRow}>
-              <MetaPill label="Distance" value={distanceLabel} />
-              <MetaPill label="Ideal trip" value={durationLabel} />
-            </View>
-
-            {/* Tags */}
-            {tags && tags.length > 0 && (
-              <View style={styles.tagRow}>
-                {tags.map((tag) => (
-                  <View key={tag} style={styles.tag}>
-                    <Text style={styles.tagText}>{tag}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-
-            {/* Descriptions */}
-            <Text style={styles.shortDesc}>{shortDescription}</Text>
-            <Text style={styles.longDesc}>{longDescription}</Text>
-          </View>
-        </ScrollView>
+        {/* Close button floats above content while loading/error so user can always dismiss */}
+        {(loading || error) && (
+          <TouchableOpacity
+            style={styles.closeBtnAbsolute}
+            onPress={onClose}
+            activeOpacity={0.8}
+          >
+            <BlurView intensity={55} tint="dark" style={styles.closeBtnBlur}>
+              <Text style={styles.closeBtnText}>✕</Text>
+            </BlurView>
+          </TouchableOpacity>
+        )}
+        {renderContent()}
       </View>
     </Modal>
   );
@@ -142,6 +214,45 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingBottom: 48,
+  },
+
+  // ── Loading / error states ──
+  centeredState: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 32,
+    marginTop: Platform.OS === "ios" ? 80 : 60,
+  },
+  loadingText: {
+    marginTop: 14,
+    fontSize: 14,
+    color: "#64748b",
+  },
+  errorEmoji: {
+    fontSize: 40,
+    marginBottom: 12,
+  },
+  errorTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#0f172a",
+    marginBottom: 6,
+  },
+  errorBody: {
+    fontSize: 14,
+    color: "#64748b",
+    textAlign: "center",
+  },
+
+  // Floating close button for loading/error state (no hero image behind it)
+  closeBtnAbsolute: {
+    position: "absolute",
+    top: Platform.OS === "ios" ? 56 : 40,
+    left: 18,
+    borderRadius: 20,
+    overflow: "hidden",
+    zIndex: 10,
   },
 
   // ── Hero ──
@@ -259,25 +370,6 @@ const styles = StyleSheet.create({
     color: "#475569",
     lineHeight: 22,
     marginBottom: 28,
-  },
-
-  // CTA
-  ctaBtn: {
-    backgroundColor: "#1877F2",
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: "center",
-    shadowColor: "#1877F2",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.28,
-    shadowRadius: 10,
-    elevation: 5,
-  },
-  ctaText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "700",
-    letterSpacing: 0.2,
   },
 });
 
