@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -25,6 +25,7 @@ const { width, height } = Dimensions.get("window");
 // ── Swipe thresholds ──────────────────────────────────────────────────────────
 const SWIPE_THRESHOLD = width * 0.3;
 const ROTATION_FACTOR = 10;
+const TEST_SWIPE_TAGS = __DEV__ && process.env.EXPO_PUBLIC_TEST_SWIPE_TAGS === "1";
 
 // ── Card dimensions ───────────────────────────────────────────────────────────
 const CARD_WIDTH = width - 32;
@@ -154,6 +155,7 @@ const DestinationCardView = ({
 
 const HomeScreen = () => {
   const { user, profile, addPreferredTags } = useAuth();
+  const preferences = profile?.preferences ?? null;
 
   const [currentIndex, setCurrentIndex] = useState(0);
   // id of the card to show in the detail modal; null = closed
@@ -164,17 +166,29 @@ const HomeScreen = () => {
   const [pan] = useState(() => new Animated.ValueXY());
   const topCardRef = useRef<DestinationCard | null>(null);
   const swipedCardId = useRef<string | null>(null);
+  const lastLoggedTags = useRef<string[] | null>(null);
 
   const { cards, loadingInitial, loadingMore, error } = useDestinations({
-    preferences: profile?.preferences ?? null,
+    preferences,
     currentIndex,
   });
   const visibleCards = cards.slice(currentIndex, currentIndex + 3);
   const topCard = visibleCards[0] ?? null;
 
+  useEffect(() => {
+    if (TEST_SWIPE_TAGS && preferences && lastLoggedTags.current === null) {
+      lastLoggedTags.current = preferences.preferred_tags ?? [];
+      console.log(`[swipe-tags] Initial preferred tags: ${JSON.stringify(lastLoggedTags.current)}`);
+    }
+  }, [preferences]);
+
   const saveTags = useCallback(async (tags: string[]) => {
     try {
-      await addPreferredTags(tags);
+      const preferredTags = await addPreferredTags(tags);
+      if (TEST_SWIPE_TAGS) {
+        lastLoggedTags.current = preferredTags ?? lastLoggedTags.current ?? [];
+        console.log(`[swipe-tags] Preferred tags after right swipe: ${JSON.stringify(lastLoggedTags.current)}`);
+      }
     } catch (error) {
       console.warn("Failed to save liked destination tags:", error);
       setUnsavedTags((current) => [...new Set([...current, ...tags])]);
