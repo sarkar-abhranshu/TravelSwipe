@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback } from "react";
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -37,7 +37,7 @@ interface DestinationCardProps {
   pan: Animated.ValueXY;
   isTop: boolean;
   stackIndex: number;
-  panHandlers: any;
+  panHandlers: ReturnType<typeof PanResponder.create>["panHandlers"];
 }
 
 const DestinationCardView = ({
@@ -50,6 +50,16 @@ const DestinationCardView = ({
   const rotate = pan.x.interpolate({
     inputRange: [-width / 2, 0, width / 2],
     outputRange: [`-${ROTATION_FACTOR}deg`, "0deg", `${ROTATION_FACTOR}deg`],
+    extrapolate: "clamp",
+  });
+  const likeOpacity = pan.x.interpolate({
+    inputRange: [0, SWIPE_THRESHOLD],
+    outputRange: [0, 1],
+    extrapolate: "clamp",
+  });
+  const skipOpacity = pan.x.interpolate({
+    inputRange: [-SWIPE_THRESHOLD, 0],
+    outputRange: [1, 0],
     extrapolate: "clamp",
   });
 
@@ -73,13 +83,13 @@ const DestinationCardView = ({
       ];
 
   const durationLabel = `${destination.trip_duration_min}–${destination.trip_duration_max} days`;
-  const distanceLabel =
-    destination.latitude !== null && destination.longitude !== null
-      ? "" // distance from user computed separately if needed
-      : "";
 
   return (
-    <Animated.View style={cardStyle} {...(isTop ? panHandlers : {})}>
+    <Animated.View
+      style={cardStyle}
+      pointerEvents={isTop ? "auto" : "none"}
+      {...(isTop ? panHandlers : {})}
+    >
       <Image
         source={
           destinationImageSource(destination.image_url)
@@ -121,6 +131,21 @@ const DestinationCardView = ({
           </Text>
         </View>
       </View>
+
+      {isTop && (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none" aria-hidden>
+          <Animated.Text
+            style={[styles.swipeLabel, styles.likeLabel, { opacity: likeOpacity }]}
+          >
+            LIKE
+          </Animated.Text>
+          <Animated.Text
+            style={[styles.swipeLabel, styles.skipLabel, { opacity: skipOpacity }]}
+          >
+            SKIP
+          </Animated.Text>
+        </View>
+      )}
     </Animated.View>
   );
 };
@@ -128,93 +153,106 @@ const DestinationCardView = ({
 // ─────────────────────────────────────────────────────────────────────────────
 
 const HomeScreen = () => {
-  const { user, profile } = useAuth();
+  const { user, profile, addPreferredTags } = useAuth();
 
   const [currentIndex, setCurrentIndex] = useState(0);
   // id of the card to show in the detail modal; null = closed
   const [modalCardId, setModalCardId] = useState<string | null>(null);
   const [panelVisible, setPanelVisible] = useState(false);
+  const [unsavedTags, setUnsavedTags] = useState<string[]>([]);
 
-  // Mutable ref so the PanResponder closure always reads the latest index
-  const currentIndexRef = useRef(0);
-  const pan = useRef(new Animated.ValueXY()).current;
+  const [pan] = useState(() => new Animated.ValueXY());
+  const topCardRef = useRef<DestinationCard | null>(null);
+  const swipedCardId = useRef<string | null>(null);
 
-  // Keep ref and state in sync
-  const advanceIndex = useCallback(() => {
-    const next = currentIndexRef.current + 1;
-    currentIndexRef.current = next;
-    setCurrentIndex(next);
-  }, []);
-
-  // ── Fetch hook ─────────────────────────────────────────────────────────────
-  // Profile preferences aren't loaded yet on first render; pass null and the
-  // hook will still fetch (without scoring). Scoring kicks in on subsequent
-  // batches once profile?.preferences is available.
   const { cards, loadingInitial, loadingMore, error } = useDestinations({
     preferences: profile?.preferences ?? null,
     currentIndex,
   });
+  const visibleCards = cards.slice(currentIndex, currentIndex + 3);
+  const topCard = visibleCards[0] ?? null;
 
-  // ── PanResponder ───────────────────────────────────────────────────────────
-  // Built once — reads currentIndexRef and calls advanceIndex (both stable).
-  const openModalRef = useRef<() => void>(() => {});
+  const saveTags = useCallback(async (tags: string[]) => {
+    try {
+      await addPreferredTags(tags);
+    } catch (error) {
+      console.warn("Failed to save liked destination tags:", error);
+      setUnsavedTags((current) => [...new Set([...current, ...tags])]);
+    }
+  }, [addPreferredTags]);
+  const saveTagsRef = useRef(saveTags);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onStartShouldSetPanResponderCapture: () => true,
-      onMoveShouldSetPanResponder: (_e, gs) =>
-        Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
-      onMoveShouldSetPanResponderCapture: (_e, gs) =>
-        Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
+  useLayoutEffect(() => {
+    saveTagsRef.current = saveTags;
+  }, [saveTags]);
+
+  useLayoutEffect(() => {
+    topCardRef.current = topCard;
+    pan.setValue({ x: 0, y: 0 });
+  }, [pan, topCard]);
+
+  const panResponder = useMemo(() => {
+    const resetCard = () => {
+      Animated.spring(pan, {
+        toValue: { x: 0, y: 0 },
+        useNativeDriver: false,
+        friction: 6,
+      }).start();
+    };
+
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () =>
+        topCardRef.current !== null && swipedCardId.current !== topCardRef.current.id,
+      onPanResponderGrant: () => pan.stopAnimation(),
       onPanResponderTerminationRequest: () => false,
+      onPanResponderTerminate: resetCard,
 
       onPanResponderMove: Animated.event([null, { dx: pan.x, dy: pan.y }], {
         useNativeDriver: false,
       }),
 
       onPanResponderRelease: (_e, gs) => {
+        const card = topCardRef.current;
+        if (!card || swipedCardId.current === card.id) return;
+
         const { dx, dy } = gs;
 
         // Tiny movement = tap → open detail modal
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
           pan.setValue({ x: 0, y: 0 });
-          openModalRef.current();
+          setModalCardId(card.id);
           return;
         }
 
-        if (Math.abs(dx) > SWIPE_THRESHOLD) {
-          Animated.timing(pan, {
-            toValue: { x: dx > 0 ? width * 1.5 : -width * 1.5, y: dy },
-            duration: 220,
-            useNativeDriver: false,
-          }).start(() => {
-            pan.setValue({ x: 0, y: 0 });
-            advanceIndex();
-          });
-        } else {
-          Animated.spring(pan, {
-            toValue: { x: 0, y: 0 },
-            useNativeDriver: false,
-            friction: 6,
-          }).start();
+        if (Math.abs(dx) <= SWIPE_THRESHOLD || Math.abs(dx) <= Math.abs(dy)) {
+          resetCard();
+          return;
         }
+
+        const liked = dx > 0;
+        swipedCardId.current = card.id;
+        Animated.timing(pan, {
+          toValue: { x: liked ? width * 1.5 : -width * 1.5, y: dy },
+          duration: 220,
+          useNativeDriver: false,
+        }).start(({ finished }) => {
+          if (!finished) {
+            swipedCardId.current = null;
+            pan.setValue({ x: 0, y: 0 });
+            return;
+          }
+
+          if (liked) void saveTagsRef.current(card.tags);
+          setCurrentIndex((index) => index + 1);
+        });
       },
-    }),
-  ).current;
+    });
+  }, [pan]);
 
   // ── Derived state ──────────────────────────────────────────────────────────
   const displayName =
     profile?.username || user?.user_metadata?.name || "Traveller";
   const avatarInitial = displayName[0]?.toUpperCase() ?? "T";
-
-  const visibleCards = cards.slice(currentIndex, currentIndex + 3);
-  const topCard = visibleCards[0] ?? null;
-
-  // Keep openModalRef pointing at the current top card
-  openModalRef.current = () => {
-    if (topCard) setModalCardId(topCard.id);
-  };
 
   // ── Render ─────────────────────────────────────────────────────────────────
   const renderDeck = () => {
@@ -274,7 +312,7 @@ const HomeScreen = () => {
           destination={dest}
           isTop={isTop}
           stackIndex={stackIndex}
-          pan={isTop ? pan : new Animated.ValueXY()}
+          pan={pan}
           panHandlers={panResponder.panHandlers}
         />
       );
@@ -305,15 +343,32 @@ const HomeScreen = () => {
       {/* ── Card deck ── */}
       <View style={styles.deckContainer}>{renderDeck()}</View>
 
-      {/* ── Swipe hint — only show when cards are live ── */}
-      {!loadingInitial && topCard && (
+      {unsavedTags.length > 0 ? (
         <View style={styles.hintRow}>
-          <Text style={styles.hint}>← swipe to skip · tap to explore →</Text>
+          <Text style={styles.saveError} accessibilityLiveRegion="polite">
+            Couldn’t save liked tags.
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={() => {
+              setUnsavedTags((current) =>
+                current.filter((tag) => !unsavedTags.includes(tag)),
+              );
+              void saveTags(unsavedTags);
+            }}
+          >
+            <Text style={styles.retryButton}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : !loadingInitial && topCard ? (
+        <View style={styles.hintRow}>
+          <Text style={styles.hint}>← Skip · Tap for details · Like →</Text>
           {loadingMore && (
             <Text style={styles.fetchingMore}>· fetching more…</Text>
           )}
         </View>
-      )}
+      ) : null}
 
       {/* ── Detail Modal ── */}
       <DestinationDetailModal
@@ -397,6 +452,27 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
+  swipeLabel: {
+    position: "absolute",
+    top: 24,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderWidth: 2,
+    borderRadius: 8,
+    backgroundColor: "rgba(15,23,42,0.8)",
+    fontSize: 22,
+    fontWeight: "800",
+  },
+  likeLabel: {
+    left: 20,
+    color: "#86efac",
+    borderColor: "#86efac",
+  },
+  skipLabel: {
+    right: 20,
+    color: "#fca5a5",
+    borderColor: "#fca5a5",
+  },
   scrim: {
     position: "absolute",
     left: 0,
@@ -466,6 +542,15 @@ const styles = StyleSheet.create({
   fetchingMore: {
     fontSize: 12,
     color: "#1877F2",
+  },
+  saveError: {
+    fontSize: 12,
+    color: "#b91c1c",
+  },
+  retryButton: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#1d4ed8",
   },
 
   // Loading / empty / error states
