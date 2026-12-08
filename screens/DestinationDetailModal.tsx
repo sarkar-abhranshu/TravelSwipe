@@ -16,6 +16,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { BlurView } from "expo-blur";
 import { DestinationDetail } from "@/types/database";
 import { DestinationServices } from "@/services/destinationService";
+import { destinationImageSource } from "@/utils/destinationImageSource";
 
 const { width, height } = Dimensions.get("window");
 const IMAGE_HEIGHT = height * 0.52;
@@ -120,9 +121,7 @@ const DestinationDetailModal = ({ destinationId, visible, onClose }: Props) => {
         <View style={styles.heroContainer}>
           <Image
             source={
-              image_url
-                ? { uri: image_url }
-                : require("../assets/mountain.jpg")
+              destinationImageSource(destination.image_url)
             }
             style={styles.heroImage}
             resizeMode="cover"

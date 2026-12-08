@@ -18,6 +18,7 @@ import SidePanel from "./SidePanel";
 import { useAuth } from "@/context/AuthContext";
 import { useDestinations } from "@/hooks/useDestinations";
 import { DestinationCard } from "@/types/database";
+import { destinationImageSource } from "@/utils/destinationImageSource";
 
 const { width, height } = Dimensions.get("window");
 
@@ -81,9 +82,7 @@ const DestinationCardView = ({
     <Animated.View style={cardStyle} {...(isTop ? panHandlers : {})}>
       <Image
         source={
-          destination.image_url
-            ? { uri: destination.image_url }
-            : require("../assets/mountain.jpg")
+          destinationImageSource(destination.image_url)
         }
         style={styles.cardImage}
         resizeMode="cover"
