@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "scripts": {
     "start": "expo start",
+    "test:destination-batches": "node --test test/destinationBatches.test.cjs",
     "test:swipe-tags": "EXPO_PUBLIC_TEST_SWIPE_TAGS=1 expo start --dev-client",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android",

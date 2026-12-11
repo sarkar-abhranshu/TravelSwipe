@@ -5,6 +5,7 @@ import { scoreDestination } from "@/utils/tagScoring";
 
 const BATCH_SIZE = 3;
 const LOOKAHEAD = 2;
+const TEST_SWIPE_TAGS = __DEV__ && process.env.EXPO_PUBLIC_TEST_SWIPE_TAGS === "1";
 
 interface UseDestinationsOptions {
   preferences: Preferences | null;
@@ -22,21 +23,49 @@ interface UseDestinationsReturn {
 function scoreAndSort(
   batch: DestinationCard[],
   prefs: Preferences | null,
+  offset: number,
 ): DestinationCard[] {
-  if (!prefs) return batch;
+  if (!prefs && !TEST_SWIPE_TAGS) return batch;
 
-  const userLat = prefs.location_when_in_use_permission
+  const userLat = prefs?.location_when_in_use_permission
     ? prefs.location?.latitude ?? null
     : null;
-  const userLon = prefs.location_when_in_use_permission
+  const userLon = prefs?.location_when_in_use_permission
     ? prefs.location?.longitude ?? null
     : null;
 
-  return [...batch].sort(
-    (a, b) =>
-      scoreDestination(b, prefs, userLat, userLon) -
-      scoreDestination(a, prefs, userLat, userLon),
-  );
+  const fetched = batch.map((card) => ({
+    card,
+    score: prefs ? scoreDestination(card, prefs, userLat, userLon) : null,
+  }));
+  const ranked = prefs
+    ? [...fetched].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+    : fetched;
+
+  if (TEST_SWIPE_TAGS && fetched.length > 0) {
+    const log = {
+      offset,
+      preferences: prefs
+        ? {
+            preferredTags: prefs.preferred_tags,
+            tripDuration: prefs.trip_duration,
+            distancePreference: prefs.fardest ? "far" : "close",
+            locationAvailableForScoring: userLat !== null && userLon !== null,
+          }
+        : null,
+      fetched: fetched.map(({ card, score }) => ({
+        id: card.id,
+        name: card.name,
+        tags: card.tags,
+        score,
+      })),
+      deckOrder: ranked.map(({ card }) => ({ id: card.id, name: card.name })),
+    };
+    const batchNumber = Math.floor(offset / BATCH_SIZE) + 1;
+    console.log(`[destination-batch] Batch ${batchNumber}: ${JSON.stringify(log)}`);
+  }
+
+  return prefs ? ranked.map(({ card }) => card) : batch;
 }
 
 export function useDestinations({
@@ -76,7 +105,7 @@ export function useDestinations({
         );
         if (cancelled) return;
 
-        const sorted = scoreAndSort(data, preferencesRef.current);
+        const sorted = scoreAndSort(data, preferencesRef.current, 0);
         setCards(sorted);
         offsetRef.current = data.length;
         setHasMore(more);
@@ -103,15 +132,16 @@ export function useDestinations({
     if (isFetchingRef.current || !hasMore) return;
     isFetchingRef.current = true;
     setLoadingMore(true);
+    const offset = offsetRef.current;
 
     try {
       const { data, hasMore: more } = await DestinationServices.fetchBatch(
         BATCH_SIZE,
-        offsetRef.current,
+        offset,
       );
 
       // Preferences may have changed during the fetch after a right swipe.
-      const sorted = scoreAndSort(data, preferencesRef.current);
+      const sorted = scoreAndSort(data, preferencesRef.current, offset);
       setCards((prev) => [...prev, ...sorted]);
       offsetRef.current += data.length;
       setHasMore(more);
