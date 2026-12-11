@@ -40,6 +40,7 @@ const AuthForm = ({
     setValidationError("");
 
     if (mode === "signup") {
+      const username = name.trim();
       if (!name || !email || !password) {
         setValidationError("Please fill in all fields.");
         return;
@@ -48,13 +49,14 @@ const AuthForm = ({
         setValidationError("Passwords do not match.");
         return;
       }
-      onSubmit(email, password, name);
+      onSubmit(email, password, username);
     } else {
-      if (!email || !password) {
+      const identifier = email.trim();
+      if (!identifier || !password) {
         setValidationError("Please fill in all fields.");
         return;
       }
-      onSubmit(email, password);
+      onSubmit(identifier, password);
     }
   };
 
