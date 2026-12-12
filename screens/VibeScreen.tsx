@@ -1,10 +1,10 @@
 import React, { useState, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Dimensions, Modal, Animated, PanResponder } from 'react-native';
-import { useRouter } from 'expo-router';
+import { View, Text, TouchableOpacity, StyleSheet, Dimensions, Animated, PanResponder, Alert } from 'react-native';
+import { useIsFocused, useRouter } from 'expo-router';
+import GhostGesture from '@/components/GhostGesture';
 import VibeCard from '../components/VibeCard';
 import { supabase } from '@/utils/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { Alert } from 'react-native';
 import { VIBES, resolveTagsFromVibes } from '@/constants/vibes';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -13,11 +13,12 @@ const VibeScreen: React.FC = () => {
   const router = useRouter();
   const { user, refreshProfile } = useAuth();
 
-  const [showDialog, setShowDialog] = useState(true); //set to true because initially showing till turned off
+  const isFocused = useIsFocused();
+  const [showGesture, setShowGesture] = useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
   const currentIndexRef = useRef(0);
   const [selectedVibes, setSelectedVibes] = useState<string[]>([]);
-  const [lastTap, setLastTap] = useState<number | null>(null);
+  const lastTap = useRef<number | null>(null);
 
   const position = useRef(new Animated.ValueXY()).current;
 
@@ -29,10 +30,17 @@ const VibeScreen: React.FC = () => {
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => setShowGesture(false),
       onPanResponderMove: (_, gesture) => {
         position.setValue({ x: gesture.dx, y: 0 });
       },
       onPanResponderRelease: (_, gesture) => {
+        if (Math.abs(gesture.dx) < 8 && Math.abs(gesture.dy) < 8) {
+          handleTap();
+        } else {
+          lastTap.current = null;
+        }
+
         if (gesture.dx > 120 && currentIndexRef.current > 0) {
           swipeCard('right');
         } else if (gesture.dx < -120 && currentIndexRef.current < VIBES.length - 1) {
@@ -107,26 +115,16 @@ const VibeScreen: React.FC = () => {
 
   const handleTap = () => {
     const now = Date.now();
-    const DOUBLE_TAP_DELAY = 300;
-
-    if (lastTap && (now - lastTap) < DOUBLE_TAP_DELAY) {
-      handleDoubleTap();
-      setLastTap(null);
-    } else {
-      setLastTap(now);
+    if (lastTap.current === null || now - lastTap.current >= 300) {
+      lastTap.current = now;
+      return;
     }
-  };
 
-  const handleDoubleTap = () => {
-    const currentVibeId = VIBES[currentIndex].id;
-
-    if (selectedVibes.includes(currentVibeId)) {
-      // Deselect
-      setSelectedVibes(selectedVibes.filter(id => id !== currentVibeId));
-    } else {
-      // Select
-      setSelectedVibes([...selectedVibes, currentVibeId]);
-    }
+    lastTap.current = null;
+    const vibeId = VIBES[currentIndexRef.current].id;
+    setSelectedVibes((current) =>
+      current.includes(vibeId) ? current.filter(id => id !== vibeId) : [...current, vibeId]
+    );
   };
 
   const handleSubmit = async () => {
@@ -160,28 +158,6 @@ const VibeScreen: React.FC = () => {
     router.replace('/home');
   };
 
-  const renderDialog = () => (
-    <Modal visible={showDialog} transparent={true} animationType='fade' onRequestClose={() => setShowDialog(false)}>
-      <View style={styles.dialogOverlay}>
-        <View style={styles.dialogBox}>
-          <Text style={styles.dialogTitle}>How to Choose Your Vibes</Text>
-          <Text style={styles.dialogText}>
-            • <Text style={styles.bold}>Double tap</Text> a card to select it
-          </Text>
-          <Text style={styles.dialogText}>
-            • <Text style={styles.bold}>Swipe left/right</Text> to browse other vibes
-          </Text>
-          <Text style={styles.dialogText}>
-            • Select as many vibes as you like
-          </Text>
-          <TouchableOpacity style={styles.dialogButton} onPress={() => setShowDialog(false)}>
-            <Text style={styles.dialogButtonText}>Got it!</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-
   const renderIndicators = () => (
     <View style={styles.indicatorContainer}>
       {VIBES.map((vibe, index) => {
@@ -203,8 +179,6 @@ const VibeScreen: React.FC = () => {
 
   return (
     <View style={styles.container}>
-      {renderDialog()}
-
       <Animated.View
         style={[
           styles.cardContainer,
@@ -222,12 +196,12 @@ const VibeScreen: React.FC = () => {
         ]}
         {...panResponder.panHandlers}
       >
-        <View style={{ flex: 1 }} onTouchEnd={handleTap}>
-          <VibeCard id={VIBES[currentIndex].id} />
-        </View>
+        <VibeCard id={VIBES[currentIndex].id} />
+        {isFocused && showGesture && <GhostGesture deck="vibes" />}
       </Animated.View>
 
       <View style={styles.bottomSection}>
+        <Text style={styles.gestureHint}>Swipe to browse · Double-tap to select</Text>
         {renderIndicators()}
 
         <TouchableOpacity
@@ -263,48 +237,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 20,
   },
-  dialogOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  dialogBox: {
-    backgroundColor: '#FFF',
-    padding: 24,
-    borderRadius: 20,
-    width: '90%',
-    maxWidth: 400,
-  },
-  dialogTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 20,
-    textAlign: 'center',
-    color: '#000',
-  },
-  dialogText: {
-    fontSize: 16,
-    color: '#333',
-    marginBottom: 12,
-    lineHeight: 24,
-  },
-  bold: {
-    fontWeight: 'bold',
-  },
-  dialogButton: {
-    backgroundColor: '#007AFF',
-    paddingVertical: 14,
-    paddingHorizontal: 32,
-    borderRadius: 25,
-    marginTop: 20,
-    alignItems: 'center',
-  },
-  dialogButtonText: {
+  gestureHint: {
     color: '#FFF',
-    fontSize: 18,
-    fontWeight: '600',
+    textAlign: 'center',
+    fontSize: 13,
   },
   indicatorContainer: {
     flexDirection: 'row',
