@@ -13,6 +13,8 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import { useIsFocused } from "expo-router";
+import GhostGesture from "@/components/GhostGesture";
 import DestinationDetailModal from "./DestinationDetailModal";
 import SidePanel from "./SidePanel";
 import { useAuth } from "@/context/AuthContext";
@@ -38,6 +40,7 @@ interface DestinationCardProps {
   pan: Animated.ValueXY;
   isTop: boolean;
   stackIndex: number;
+  showGesture: boolean;
   panHandlers: ReturnType<typeof PanResponder.create>["panHandlers"];
 }
 
@@ -46,6 +49,7 @@ const DestinationCardView = ({
   pan,
   isTop,
   stackIndex,
+  showGesture,
   panHandlers,
 }: DestinationCardProps) => {
   const rotate = pan.x.interpolate({
@@ -147,6 +151,7 @@ const DestinationCardView = ({
           </Animated.Text>
         </View>
       )}
+      {showGesture && <GhostGesture deck="destinations" />}
     </Animated.View>
   );
 };
@@ -155,12 +160,14 @@ const DestinationCardView = ({
 
 const HomeScreen = () => {
   const { user, profile, addPreferredTags } = useAuth();
+  const isFocused = useIsFocused();
   const preferences = profile?.preferences ?? null;
 
   const [currentIndex, setCurrentIndex] = useState(0);
   // id of the card to show in the detail modal; null = closed
   const [modalCardId, setModalCardId] = useState<string | null>(null);
   const [panelVisible, setPanelVisible] = useState(false);
+  const [showGesture, setShowGesture] = useState(true);
   const [unsavedTags, setUnsavedTags] = useState<string[]>([]);
 
   const [pan] = useState(() => new Animated.ValueXY());
@@ -217,7 +224,10 @@ const HomeScreen = () => {
     return PanResponder.create({
       onStartShouldSetPanResponder: () =>
         topCardRef.current !== null && swipedCardId.current !== topCardRef.current.id,
-      onPanResponderGrant: () => pan.stopAnimation(),
+      onPanResponderGrant: () => {
+        pan.stopAnimation();
+        setShowGesture(false);
+      },
       onPanResponderTerminationRequest: () => false,
       onPanResponderTerminate: resetCard,
 
@@ -326,6 +336,7 @@ const HomeScreen = () => {
           destination={dest}
           isTop={isTop}
           stackIndex={stackIndex}
+          showGesture={isTop && isFocused && !panelVisible && showGesture}
           pan={pan}
           panHandlers={panResponder.panHandlers}
         />
