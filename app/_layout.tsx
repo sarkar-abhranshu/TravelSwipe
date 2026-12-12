@@ -10,6 +10,10 @@ export default function RootLayout() {
           name="home"
           options={{ gestureEnabled: false }}
         />
+        <Stack.Screen
+          name="vibescreen"
+          options={{ gestureEnabled: false }}
+        />
       </Stack>
     </AuthProvider>
   );
