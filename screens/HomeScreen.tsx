@@ -19,6 +19,7 @@ import DestinationDetailModal from "./DestinationDetailModal";
 import SidePanel from "./SidePanel";
 import { useAuth } from "@/context/AuthContext";
 import { useDestinations } from "@/hooks/useDestinations";
+import { saveSelectedSpot } from "@/services/selectedSpotsService";
 import { DestinationCard } from "@/types/database";
 import { destinationImageSource } from "@/utils/destinationImageSource";
 
@@ -160,6 +161,7 @@ const DestinationCardView = ({
 
 const HomeScreen = () => {
   const { user, profile, addPreferredTags } = useAuth();
+  const userId: string = user.id;
   const isFocused = useIsFocused();
   const preferences = profile?.preferences ?? null;
 
@@ -169,6 +171,7 @@ const HomeScreen = () => {
   const [panelVisible, setPanelVisible] = useState(false);
   const [showGesture, setShowGesture] = useState(true);
   const [unsavedTags, setUnsavedTags] = useState<string[]>([]);
+  const [spotSaveFailed, setSpotSaveFailed] = useState(false);
 
   const [pan] = useState(() => new Animated.ValueXY());
   const topCardRef = useRef<DestinationCard | null>(null);
@@ -255,23 +258,34 @@ const HomeScreen = () => {
 
         const liked = dx > 0;
         swipedCardId.current = card.id;
+        setSpotSaveFailed(false);
         Animated.timing(pan, {
           toValue: { x: liked ? width * 1.5 : -width * 1.5, y: dy },
           duration: 220,
           useNativeDriver: false,
-        }).start(({ finished }) => {
+        }).start(async ({ finished }) => {
           if (!finished) {
             swipedCardId.current = null;
             pan.setValue({ x: 0, y: 0 });
             return;
           }
 
-          if (liked) void saveTagsRef.current(card.tags);
+          if (liked) {
+            try {
+              await saveSelectedSpot(userId, card);
+            } catch {
+              setSpotSaveFailed(true);
+              pan.setValue({ x: 0, y: 0 });
+              swipedCardId.current = null;
+              return;
+            }
+            void saveTagsRef.current(card.tags);
+          }
           setCurrentIndex((index) => index + 1);
         });
       },
     });
-  }, [pan]);
+  }, [pan, userId]);
 
   // ── Derived state ──────────────────────────────────────────────────────────
   const displayName =
@@ -368,7 +382,13 @@ const HomeScreen = () => {
       {/* ── Card deck ── */}
       <View style={styles.deckContainer}>{renderDeck()}</View>
 
-      {unsavedTags.length > 0 ? (
+      {spotSaveFailed ? (
+        <View style={styles.hintRow}>
+          <Text style={styles.saveError} accessibilityLiveRegion="polite">
+            Couldn’t save this spot. Swipe right to retry.
+          </Text>
+        </View>
+      ) : unsavedTags.length > 0 ? (
         <View style={styles.hintRow}>
           <Text style={styles.saveError} accessibilityLiveRegion="polite">
             Couldn’t save liked tags.
